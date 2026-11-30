@@ -169,7 +169,7 @@ def pick_device() -> torch.device:
 def pick_dtype(precision: str, device: torch.device):
     """
     auto: bf16 na GPU, které ho umí (A100, L4, H100), fp16 na starších (T4, V100),
-    fp32 na Macu (MPS) a CPU. fp16 potřebuje GradScaler (viz train), bf16 ne.
+    fp32 na Macu (MPS) a CPU (bf16 tam jen při precision=bf16). fp16 potřebuje GradScaler (viz train), bf16 ne.
     """
     if precision == "fp32":
         return None
@@ -181,7 +181,8 @@ def pick_dtype(precision: str, device: torch.device):
             return torch.bfloat16
         if precision in ("auto", "fp16"):
             return torch.float16
-    if precision == "bf16" and device.type == "cpu":
+    # Mac (MPS) a CPU: bf16 jen na vyžádání (train.precision=bf16), výchozí je fp32
+    if precision == "bf16" and device.type in ("cpu", "mps"):
         return torch.bfloat16
     return None
 
@@ -202,6 +203,12 @@ def make_datasets(cfg: dict, tok, P: Paths):
         train = RandomDNADataset(tok, n=n, length=d["window"], seed=seed)
         val = RandomDNADataset(tok, n=d["val_windows"], length=d["window"], seed=seed + 10_000)
         return train, val
+    if not d.get("fasta"):
+        # spuštění z terminálu nevolá setup(): genom zkopírovat na lokální disk tady
+        # (Colab /content, Mac se synchronizovaným Drivem ~/.cache/dnalm); jinak nic nedělá
+        from dnalm.utils.colab import copy_genome
+
+        copy_genome(P)
     fasta = str(d.get("fasta") or P.fasta)
     train = WindowTokenDataset(
         fasta,
@@ -453,7 +460,10 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
 def main(argv=None):
     p = argparse.ArgumentParser(description="MLM předtrénink DNA modelu")
     p.add_argument("--config", required=True)
-    p.add_argument("--set", nargs="*", default=[], help="přepsání hodnot, např. train.lr=3e-4")
+    # action="extend": opakované --set se sčítají (s nargs="*" by poslední --set přepsal předchozí)
+    p.add_argument(
+        "--set", nargs="+", action="extend", default=[], help="přepsání hodnot, např. train.lr=3e-4"
+    )
     a = p.parse_args(argv)
     cfg = load_run_config(a.config, a.set)
     print(train(cfg))

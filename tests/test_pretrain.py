@@ -152,3 +152,18 @@ def test_trim_metrics_after_resume(tmp_path):
     trim_metrics(path, 500)
     steps = [ln.split(",")[0] for ln in path.read_text().splitlines()[1:]]
     assert steps == ["450", "500", "500"]
+
+
+def test_cli_repeated_set(monkeypatch):
+    """Opakované --set se nesmí přepisovat (jinak by se ztratilo např. name=...)."""
+    import dnalm.pretrain as pt
+
+    seen = {}
+    monkeypatch.setattr(pt, "train", lambda cfg: seen.update(cfg) or {})
+    import os
+
+    cfg_path = os.path.join(os.path.dirname(__file__), "..", "configs", "pretrain", "S_bpe_600.yaml")
+    pt.main(["--config", cfg_path, "--set", "name=mac_test", "--set", "train.budget_nt=2e7"])
+    assert seen["name"] == "mac_test" and seen["train"]["budget_nt"] == 2e7
+    pt.main(["--config", cfg_path, "--set", "name=x", "train.lr=1e-4"])
+    assert seen["name"] == "x" and seen["train"]["lr"] == 1e-4

@@ -26,7 +26,9 @@ import os
 # méně fragmentace paměti GPU (musí být nastaveno před prvním použitím CUDA)
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import random
+import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -276,6 +278,46 @@ def trim_metrics(path: Path, step: int) -> None:
         path.write_text("".join(kept))
 
 
+def _device_name(device: torch.device) -> str:
+    if device.type == "cuda":
+        return torch.cuda.get_device_name(device)
+    if device.type == "mps":
+        import platform
+
+        return f"Apple {platform.machine()} (MPS)"
+    return "CPU"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def write_run_info(out: Path, cfg: dict, sessions: list, step: int, total_steps: int, best_bpn, n_params):
+    """
+    run_info.json: kolik trénink trval a na čem běžel (pro text práce).
+    Jedna „session“ = jedno spuštění; po pádu a navázání přibude další (i na jiném zařízení).
+    Čas session se počítá do posledního uloženého checkpointu, takže kroky, které se po pádu
+    musely přepočítat, se nezapočtou dvakrát.
+    """
+    info = {
+        "name": cfg["name"],
+        "tokenizer": cfg["tokenizer"] if isinstance(cfg["tokenizer"], str) else str(cfg["tokenizer"]),
+        "model": cfg["model"] if isinstance(cfg["model"], str) else "custom",
+        "parameters": n_params,
+        "budget_nt": cfg["train"]["budget_nt"],
+        "steps_done": step,
+        "total_steps": total_steps,
+        "finished": step >= total_steps,
+        "best_val_bpn": None if best_bpn == float("inf") else best_bpn,
+        "train_time_s": round(sum(x["seconds"] for x in sessions), 1),
+        "train_time_h": round(sum(x["seconds"] for x in sessions) / 3600, 2),
+        "sessions": sessions,
+    }
+    tmp = out / "run_info.json.tmp"
+    tmp.write_text(json.dumps(info, indent=2, ensure_ascii=False))
+    os.replace(tmp, out / "run_info.json")
+
+
 def _save_atomic(obj, path: Path):
     tmp = path.with_suffix(".tmp")
     torch.save(obj, tmp)
@@ -339,7 +381,7 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
     # fp16 má malý rozsah: ztráta se před backward násobí, aby gradienty nepodtekly k nule
     scaler = torch.amp.GradScaler(device.type, enabled=dtype == torch.float16)
 
-    step, best_bpn = 0, float("inf")
+    step, best_bpn, sessions = 0, float("inf"), []
     ckpt = out / "last.pt"
     if ckpt.exists():
         state = torch.load(ckpt, map_location=device, weights_only=False)
@@ -348,6 +390,7 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
         if "scaler" in state:
             scaler.load_state_dict(state["scaler"])
         step, best_bpn = state["step"], state.get("best_bpn", best_bpn)
+        sessions = state.get("sessions", [])
         _set_rng_state(state["rng"])
         if verbose:
             print(f"Pokračuji od kroku {step} ({ckpt})")
@@ -393,6 +436,17 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
     it = iter(train_loader)
     meter = BPNMeter(tok)
     t0, nt_since = time.time(), 0
+    t_session = time.time()
+    session = {
+        "device": _device_name(device),
+        "precision": str(dtype or "fp32").replace("torch.", ""),
+        "started": _now(),
+        "from_step": step,
+        "to_step": step,
+        "seconds": 0.0,
+    }
+    sessions.append(session)
+    n_params = model.num_parameters()
     while step < total_steps:
         lr = lr_at(step, total_steps, tc)
         for g in opt.param_groups:
@@ -439,6 +493,8 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
                 model.save(str(out / "best"))
                 tok.save(str(out / "best" / "tokenizer"))
         if step % tc["save_every"] == 0 or last:
+            session.update(to_step=step, seconds=round(time.time() - t_session, 1), ended=_now())
+            write_run_info(out, cfg, sessions, step, total_steps, best_bpn, n_params)
             _save_atomic(
                 {
                     "model": model.state_dict(),
@@ -447,6 +503,7 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
                     "step": step,
                     "best_bpn": best_bpn,
                     "rng": _rng_state(),
+                    "sessions": sessions,
                 },
                 ckpt,
             )

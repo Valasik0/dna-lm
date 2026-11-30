@@ -79,6 +79,11 @@ def test_train_learns_and_saves(data_root, tmp_path):
     m = DNAForMaskedLM.load(str(tmp_path / "run/final"))
     assert m.cfg.extra["tokenizer"] == "nucleotide"
     assert (tmp_path / "run/best/tokenizer/tokenizer_config.json").exists()
+    import json
+
+    info = json.loads((tmp_path / "run/run_info.json").read_text())
+    assert info["finished"] and info["steps_done"] == 60 and info["train_time_s"] > 0
+    assert len(info["sessions"]) == 1 and info["sessions"][0]["device"]
 
 
 def test_resume(data_root, tmp_path):
@@ -89,6 +94,10 @@ def test_resume(data_root, tmp_path):
     assert res["steps"] == 60
     steps = [int(r["step"]) for r in read_metrics(f"{out}/metrics.csv") if r["split"] == "train"]
     assert steps == sorted(steps) and steps[-1] == 60
+    import json
+
+    info = json.loads((tmp_path / "run/run_info.json").read_text())
+    assert [(x["from_step"], x["to_step"]) for x in info["sessions"]] == [(0, 30), (30, 60)]
 
 
 def test_random_dna_source(data_root, tmp_path):

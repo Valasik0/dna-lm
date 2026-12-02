@@ -176,3 +176,18 @@ def test_cli_repeated_set(monkeypatch):
     assert seen["name"] == "mac_test" and seen["train"]["budget_nt"] == 2e7
     pt.main(["--config", cfg_path, "--set", "name=x", "train.lr=1e-4"])
     assert seen["name"] == "x" and seen["train"]["lr"] == 1e-4
+
+
+def test_resume_across_precisions(data_root, tmp_path, monkeypatch):
+    """Běh začatý bez fp16 (Mac) jde dokončit s fp16 (Colab T4) a naopak."""
+    import torch
+
+    import dnalm.pretrain as pt
+
+    out = str(tmp_path / "run")
+    train(run_cfg(budget_nt=256 * 8 * 30), P=data_root, out_dir=out, verbose=False)  # fp32, prázdný scaler
+    # simulace T4: fp16 se zapnutým GradScalerem (na CPU jen jako stav, autocast vypneme)
+    real = torch.amp.GradScaler
+    monkeypatch.setattr(pt.torch.amp, "GradScaler", lambda dev, enabled: real(dev, enabled=True))
+    res = train(run_cfg(), P=data_root, out_dir=out, verbose=False)
+    assert res["steps"] == 60

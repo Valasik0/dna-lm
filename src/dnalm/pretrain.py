@@ -387,7 +387,9 @@ def train(cfg: dict, P: Paths | None = None, out_dir: str | None = None, verbose
         state = torch.load(ckpt, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["optimizer"])
-        if "scaler" in state:
+        # GradScaler se uloží prázdný, když běžel bez fp16 (Mac bf16/fp32); takový stav nejde
+        # načíst do zapnutého scaleru (Colab fp16) -> pak scaler začne od výchozího měřítka
+        if state.get("scaler") and scaler.is_enabled():
             scaler.load_state_dict(state["scaler"])
         step, best_bpn = state["step"], state.get("best_bpn", best_bpn)
         sessions = state.get("sessions", [])

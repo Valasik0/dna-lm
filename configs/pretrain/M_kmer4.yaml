@@ -1,0 +1,15 @@
+# Model M (12 vrstev, šířka 512, ~51 M parametrů bez embeddingů) se stejnou tokenizací a rozpočtem jako S_kmer4.
+name: M_kmer4
+tokenizer: kmer4
+model: M
+data:
+  window: 1024
+  rc_prob: 0.0
+  val_windows: 2000
+train:
+  budget_nt: 2.0e9
+  batch_size: 128
+  lr: 6.0e-4
+  warmup_frac: 0.05
+  eval_every: 500
+  save_every: 500

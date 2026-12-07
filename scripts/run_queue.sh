@@ -4,6 +4,7 @@
 # Běh, který spadne, se zapíše a fronta pokračuje dalším. Hotové běhy (mají final/) přeskočí,
 # rozběhnuté naváže od last.pt. Výpis každého běhu jde i do $DNALM_ROOT/logs/<název>.log.
 set -uo pipefail
+# PYTHONUNBUFFERED: výpis přes rouru (tee) by se jinak vypisoval po velkých blocích, ne průběžně
 cd "$(dirname "$0")/.."
 : "${DNALM_ROOT:?Nastav DNALM_ROOT (např. v ~/.bashrc)}"
 mkdir -p "$DNALM_ROOT/logs"
@@ -12,6 +13,6 @@ for name in "$@"; do
     echo "== $name: už hotový, přeskakuji"; continue
   fi
   echo "== $name: start $(date '+%F %T')"
-  python -m dnalm.pretrain --config "configs/pretrain/$name.yaml" 2>&1 | tee -a "$DNALM_ROOT/logs/$name.log"
+  PYTHONUNBUFFERED=1 python -m dnalm.pretrain --config "configs/pretrain/$name.yaml" 2>&1 | tee -a "$DNALM_ROOT/logs/$name.log"
   echo "== $name: konec $(date '+%F %T'), návratový kód ${PIPESTATUS[0]}"
 done
